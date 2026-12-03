@@ -24,8 +24,8 @@ export default defineConfig(() => {
           short_name: 'Web Notes',
           description:
             'A neo-brutalist custom-styled digital workspace featuring persistent notes, formatting tools, full distraction-free settings, and widgets.',
-          theme_color: '#F5F4F0',
-          background_color: '#F5F4F0',
+          theme_color: '#F5F5F7',
+          background_color: '#F5F5F7',
           display: 'standalone',
           start_url: '/',
           scope: '/',

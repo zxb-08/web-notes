@@ -20,11 +20,11 @@ html, body, #root {
   overscroll-behavior: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  background-color: #F5F4F0;
+  background-color: #F5F5F7;
 }
 
-html.dark body, html.dark #root {
-  background-color: #121212;
+html.dark, html.dark body, html.dark #root {
+  background-color: #0F0F11;
 }
 
 /* Custom funky scrollbar on tablet/desktop */

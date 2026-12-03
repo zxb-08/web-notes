@@ -6,7 +6,8 @@
     <meta name="description" content="A neo-brutalist custom-styled digital workspace featuring persistent notes, formatting tools, full distraction-free settings, and widgets." />
     <meta property="og:title" content="Web Notes" />
     <meta property="og:description" content="A neo-brutalist custom-styled digital workspace featuring persistent notes, formatting tools, full distraction-free settings, and widgets." />
-    <meta name="theme-color" content="#F5F4F0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#F5F5F7" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -14,6 +15,30 @@
     <title>Web Notes</title>
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('digital_window_theme') === 'dark' ? 'dark' : 'light';
+          var themeId = localStorage.getItem('digital_window_theme_id') || 'default';
+          var bgs = {
+            default: { light: '#F5F5F7', dark: '#0F0F11' },
+            funky: { light: '#F2EDDE', dark: '#1e1f29' },
+            cyber: { light: '#E0F7FA', dark: '#0D0E15' },
+            forest: { light: '#E8EFE9', dark: '#0F1511' },
+            velvet: { light: '#F3E5F5', dark: '#0F091D' }
+          };
+          var bg = (bgs[themeId] && bgs[themeId][mode]) || bgs.default[mode];
+          var root = document.documentElement;
+          if (mode === 'dark') root.classList.add('dark');
+          root.style.colorScheme = mode;
+          root.style.backgroundColor = bg;
+          var themeMeta = document.querySelector('meta[name="theme-color"]');
+          if (themeMeta) themeMeta.setAttribute('content', bg);
+          var iosMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+          if (iosMeta) iosMeta.setAttribute('content', mode === 'dark' ? 'black-translucent' : 'default');
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
