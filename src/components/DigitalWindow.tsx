@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence, Reorder, useMotionValue, useTransform, animate } from 'motion/react';
-import { Maximize, Minimize2, Edit3, Moon, Sun, Plus, X, Bold, Italic, Underline as UnderlineIcon, Strikethrough, Heading1, Heading2, Heading3, Type, List, ListOrdered, Quote, Undo, Redo, Settings, Search, Download, Trash2, Check, Eye, EyeOff, Clock, Minus, Eraser, Info, Copy, Clipboard, Volume2, VolumeX, ArrowUpDown, ArrowLeft } from 'lucide-react';
+import { Maximize, Minimize2, Edit3, Moon, Sun, Plus, X, Bold, Italic, Underline as UnderlineIcon, Strikethrough, Heading1, Heading2, Heading3, Type, List, ListOrdered, Quote, Undo, Redo, Settings, Search, Download, Trash2, Check, Eye, EyeOff, Clock, Minus, Eraser, Info, Copy, Clipboard, Volume2, VolumeX, ArrowUpDown, ArrowLeft, Share2, FileText } from 'lucide-react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import StarterKit from '@tiptap/starter-kit';
@@ -250,15 +250,26 @@ export default function DigitalWindow() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [isSwipingBack, setIsSwipingBack] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isSwipingExport, setIsSwipingExport] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<string | null>(null);
 
   const editorX = useMotionValue(activeScreen === 'editor' ? 0 : viewportWidth);
   const listX = useTransform(editorX, [0, Math.max(1, viewportWidth)], [-Math.min(72, viewportWidth * 0.18), 0]);
   const isSwipingRef = React.useRef(false);
 
+  const exportDrawerWidth = Math.min(360, Math.round(viewportWidth * 0.86));
+  const exportX = useMotionValue(exportDrawerWidth);
+  const exportBackdropOpacity = useTransform(exportX, [0, Math.max(1, exportDrawerWidth)], [1, 0]);
+  const isSwipingExportRef = React.useRef(false);
+
   useEffect(() => {
     if (activeScreen !== 'list') {
       setIsRearranging(false);
       setIsSettingsExpanded(false);
+    }
+    if (activeScreen !== 'editor') {
+      setIsExportOpen(false);
     }
   }, [activeScreen]);
 
@@ -292,6 +303,24 @@ export default function DigitalWindow() {
   }, [activeScreen, viewportWidth]);
 
   useEffect(() => {
+    if (isSwipingExportRef.current) return;
+    const targetX = isExportOpen ? 0 : exportDrawerWidth;
+    const controls = animate(exportX, targetX, {
+      type: 'spring',
+      stiffness: 420,
+      damping: 40,
+      mass: 0.85,
+    });
+    return () => controls.stop();
+  }, [isExportOpen, exportDrawerWidth]);
+
+  useEffect(() => {
+    if (!exportFeedback) return;
+    const timer = setTimeout(() => setExportFeedback(null), 2200);
+    return () => clearTimeout(timer);
+  }, [exportFeedback]);
+
+  useEffect(() => {
     const updateViewport = () => {
       const vv = window.visualViewport;
       if (vv) {
@@ -301,14 +330,21 @@ export default function DigitalWindow() {
         document.documentElement.style.setProperty('--app-height', `${window.innerHeight}px`);
       }
     };
+    const resetWindowScroll = () => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
     updateViewport();
     window.visualViewport?.addEventListener('resize', updateViewport);
     window.visualViewport?.addEventListener('scroll', updateViewport);
     window.addEventListener('resize', updateViewport);
+    window.addEventListener('scroll', resetWindowScroll, { passive: true });
     return () => {
       window.visualViewport?.removeEventListener('resize', updateViewport);
       window.visualViewport?.removeEventListener('scroll', updateViewport);
       window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('scroll', resetWindowScroll);
     };
   }, []);
 
@@ -603,21 +639,187 @@ export default function DigitalWindow() {
     return text.trim();
   };
 
-  const exportNoteAsTxt = () => {
-    if (!activeNote) return;
-    const title = activeNote.title.trim() || 'UNTITLED';
-    const bodyText = convertHtmlToPlaintext(activeNote.content);
-    const fileContent = bodyText;
-    
-    const blob = new Blob([fileContent], { type: 'text/plain;charset=utf-8' });
+  const convertHtmlToMarkdown = (html: string, rawTitle: string) => {
+    if (!html) return rawTitle ? `# ${rawTitle}` : '';
+    let md = html;
+    md = md.replace(/<hr\s*\/?>/gi, '\n\n---\n\n');
+    md = md.replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '# $1\n\n');
+    md = md.replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '## $1\n\n');
+    md = md.replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, '### $1\n\n');
+    md = md.replace(/<(strong|b)[^>]*>([\s\S]*?)<\/\1>/gi, '**$2**');
+    md = md.replace(/<(em|i)[^>]*>([\s\S]*?)<\/\1>/gi, '*$2*');
+    md = md.replace(/<(s|del|strike)[^>]*>([\s\S]*?)<\/\1>/gi, '~~$2~~');
+    md = md.replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, inner) => {
+      const cleaned = inner.replace(/<\/?p[^>]*>/gi, '\n').trim();
+      return cleaned
+        .split('\n')
+        .map((line: string) => `> ${line.trim()}`)
+        .join('\n') + '\n\n';
+    });
+    md = md.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '- $1\n');
+    md = md.replace(/<\/(ul|ol)>/gi, '\n');
+    md = md.replace(/<br\s*\/?>/gi, '\n');
+    md = md.replace(/<\/p>/gi, '\n\n');
+    md = md.replace(/<\/div>/gi, '\n');
+    md = md.replace(/<[^>]+>/g, '');
+    md = md.replace(/&nbsp;/g, ' ')
+           .replace(/&lt;/g, '<')
+           .replace(/&gt;/g, '>')
+           .replace(/&amp;/g, '&')
+           .replace(/&quot;/g, '"')
+           .replace(/&#39;/g, "'");
+    const bodyMd = md.replace(/\n{3,}/g, '\n\n').trim();
+    if (rawTitle) {
+      return bodyMd ? `# ${rawTitle}\n\n${bodyMd}` : `# ${rawTitle}`;
+    }
+    return bodyMd;
+  };
+
+  const getNoteExportPayload = () => {
+    const rawTitle = activeNote?.title?.trim() || '';
+    const title = rawTitle || 'UNTITLED';
+    const safeFilename = (rawTitle || 'note')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, '_')
+      .replace(/^_+|_+$/g, '') || 'note';
+    const bodyText = convertHtmlToPlaintext(activeNote?.content || '');
+    const plainText = bodyText
+      ? (rawTitle ? `${rawTitle}\n\n${bodyText}` : bodyText)
+      : title;
+    const markdownText = convertHtmlToMarkdown(activeNote?.content || '', rawTitle);
+    return { title, rawTitle, safeFilename, plainText, markdownText };
+  };
+
+  const copyTextWithFallback = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback to textarea execCommand below
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.top = '-9999px';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      textarea.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const triggerMobileFriendlyDownload = async (content: string, filename: string, mimeType: string, shareTitle: string) => {
+    const isIOSDevice =
+      /iphone|ipad|ipod/i.test(window.navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalonePWA =
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
+      window.matchMedia('(display-mode: standalone)').matches;
+
+    // On iOS standalone Home Screen PWAs (e.g. iPhone 7), <a download> on blob URLs is often ignored.
+    // Using the native Web Share Sheet with a real File opens "Save to Files" / AirDrop reliably.
+    if (isIOSDevice && isStandalonePWA && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        const file = new File([content], filename, { type: mimeType });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: shareTitle, files: [file] });
+          setExportFeedback('SAVED / SHARED!');
+          return;
+        }
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+      }
+    }
+
+    const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${title.toLowerCase().replace(/\s+/g, '_') || 'note'}.txt`;
+    link.download = filename;
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    setTimeout(() => {
+      if (link.parentNode) {
+        link.parentNode.removeChild(link);
+      }
+    }, 150);
+    // Delay blob revocation so mobile Safari / Chrome have time to read the file
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 60000);
+    setExportFeedback(`SAVED ${filename.split('.').pop()?.toUpperCase() || 'FILE'}!`);
+  };
+
+  const handleShareNote = async (format: 'txt' | 'md' = 'txt') => {
+    if (!activeNote) return;
+    const { title, safeFilename, plainText, markdownText } = getNoteExportPayload();
+    const content = format === 'md' ? markdownText : plainText;
+    const ext = format === 'md' ? 'md' : 'txt';
+    const mimeType = format === 'md' ? 'text/markdown' : 'text/plain';
+    const filename = `${safeFilename}.${ext}`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        const file = new File([content], filename, { type: mimeType });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ title, files: [file] });
+          setExportFeedback('SHARED!');
+          return;
+        }
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+      }
+
+      try {
+        await navigator.share({ title, text: content });
+        setExportFeedback('SHARED!');
+        return;
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+      }
+    }
+
+    await triggerMobileFriendlyDownload(content, filename, mimeType, title);
+  };
+
+  const handleDownloadNote = async (format: 'txt' | 'md' = 'txt') => {
+    if (!activeNote) return;
+    const { title, safeFilename, plainText, markdownText } = getNoteExportPayload();
+    const content = format === 'md' ? markdownText : plainText;
+    const ext = format === 'md' ? 'md' : 'txt';
+    const mimeType = format === 'md' ? 'text/markdown' : 'text/plain';
+    await triggerMobileFriendlyDownload(content, `${safeFilename}.${ext}`, mimeType, title);
+  };
+
+  const handleCopyExportText = async () => {
+    if (!activeNote) return;
+    const { plainText } = getNoteExportPayload();
+    const copied = await copyTextWithFallback(plainText);
+    setExportFeedback(copied ? 'COPIED TO CLIPBOARD!' : 'COPY UNAVAILABLE');
+  };
+
+  const exportNoteAsTxt = () => {
+    if (!activeNote) return;
+    if (isMobile || isTouchDevice) {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      setIsExportOpen(true);
+      return;
+    }
+    void handleDownloadNote('txt');
   };
 
   const { words, chars } = getStats();
@@ -639,6 +841,7 @@ export default function DigitalWindow() {
     lastTime: number;
     lockedAxis: 'x' | 'y' | null;
     ignored: boolean;
+    mode: 'back' | 'open-export' | 'close-export';
     velocity: number;
   } | null>(null);
 
@@ -697,27 +900,8 @@ export default function DigitalWindow() {
     return () => clearInterval(timer);
   }, []);
 
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-
   useEffect(() => {
     localStorage.setItem('digital_window_all_notes', JSON.stringify(notesList));
-    setSaveStatus('saving');
-    
-    const savingTimer = setTimeout(() => {
-      setSaveStatus('saved');
-      
-      const finishedTimer = setTimeout(() => {
-        setSaveStatus('idle');
-      }, 1000);
-      
-      return () => {
-        clearTimeout(finishedTimer);
-      };
-    }, 600);
-    
-    return () => {
-      clearTimeout(savingTimer);
-    };
   }, [notesList]);
 
   useEffect(() => {
@@ -917,15 +1101,10 @@ export default function DigitalWindow() {
         setFocusMode(prev => !prev);
       }
       
-      // Cmd/Ctrl + S -> Manual save trigger feedback (peace of mind)
+      // Cmd/Ctrl + S -> Prevent browser Save Page dialog (notes auto-save locally)
       if (isMeta && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        setSaveStatus('saving');
-        const t = setTimeout(() => {
-          setSaveStatus('saved');
-          const t2 = setTimeout(() => setSaveStatus('idle'), 1000);
-          return () => clearTimeout(t2);
-        }, 300);
+        localStorage.setItem('digital_window_all_notes', JSON.stringify(notesList));
       }
 
       // Cmd/Ctrl + Shift + Backspace -> Delete current active note
@@ -1046,7 +1225,23 @@ export default function DigitalWindow() {
       target?.closest('input[type="range"], [data-no-swipe="true"], .ProseMirror-selectednode')
     );
     const touch = e.touches[0];
-    const isBackEdge = touch.clientX <= Math.max(120, window.innerWidth * 0.42);
+
+    if (isExportOpen) {
+      swipeTouchRef.current = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        lastX: touch.clientX,
+        lastTime: Date.now(),
+        lockedAxis: null,
+        ignored: isIgnoredTarget,
+        mode: 'close-export',
+        velocity: 0,
+      };
+      return;
+    }
+
+    const isBackEdge = touch.clientX <= Math.max(110, window.innerWidth * 0.36);
+    const isExportEdge = touch.clientX >= window.innerWidth - Math.max(96, window.innerWidth * 0.28);
 
     swipeTouchRef.current = {
       startX: touch.clientX,
@@ -1054,7 +1249,8 @@ export default function DigitalWindow() {
       lastX: touch.clientX,
       lastTime: Date.now(),
       lockedAxis: null,
-      ignored: isIgnoredTarget || !isBackEdge,
+      ignored: isIgnoredTarget || (!isBackEdge && !isExportEdge),
+      mode: isExportEdge ? 'open-export' : 'back',
       velocity: 0,
     };
   };
@@ -1080,7 +1276,8 @@ export default function DigitalWindow() {
         state.lockedAxis = 'y';
         return;
       }
-      if (dx > 7) {
+
+      if (state.mode === 'back' && dx > 7) {
         state.lockedAxis = 'x';
         isSwipingRef.current = true;
         setIsSwipingBack(true);
@@ -1088,6 +1285,19 @@ export default function DigitalWindow() {
         if (document.activeElement instanceof HTMLElement) {
           document.activeElement.blur();
         }
+      } else if (state.mode === 'open-export' && dx < -7) {
+        state.lockedAxis = 'x';
+        isSwipingExportRef.current = true;
+        setIsSwipingExport(true);
+        exportX.stop();
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      } else if (state.mode === 'close-export' && dx > 7) {
+        state.lockedAxis = 'x';
+        isSwipingExportRef.current = true;
+        setIsSwipingExport(true);
+        exportX.stop();
       } else {
         state.lockedAxis = 'y';
         return;
@@ -1095,8 +1305,16 @@ export default function DigitalWindow() {
     }
 
     if (state.lockedAxis === 'x') {
-      const nextX = Math.min(viewportWidth, Math.max(0, dx));
-      editorX.set(nextX);
+      if (state.mode === 'back') {
+        const nextX = Math.min(viewportWidth, Math.max(0, dx));
+        editorX.set(nextX);
+      } else if (state.mode === 'open-export') {
+        const nextX = Math.max(0, Math.min(exportDrawerWidth, exportDrawerWidth + dx));
+        exportX.set(nextX);
+      } else if (state.mode === 'close-export') {
+        const nextX = Math.max(0, Math.min(exportDrawerWidth, dx));
+        exportX.set(nextX);
+      }
     }
   };
 
@@ -1105,19 +1323,44 @@ export default function DigitalWindow() {
     swipeTouchRef.current = null;
     if (!state || state.lockedAxis !== 'x') return;
 
-    isSwipingRef.current = false;
-    const currentX = editorX.get();
     const v = state.velocity;
 
-    const shouldGoBack = currentX > viewportWidth * 0.28 || v > 0.35;
-    if (shouldGoBack) {
-      goBackToList();
-      animate(editorX, viewportWidth, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
-    } else {
-      animate(editorX, 0, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
+    if (state.mode === 'back') {
+      isSwipingRef.current = false;
+      const currentX = editorX.get();
+      const shouldGoBack = currentX > viewportWidth * 0.28 || v > 0.35;
+      if (shouldGoBack) {
+        goBackToList();
+        animate(editorX, viewportWidth, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
+      } else {
+        animate(editorX, 0, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
+      }
+      setIsSwipingBack(false);
+    } else if (state.mode === 'open-export') {
+      isSwipingExportRef.current = false;
+      const currentX = exportX.get();
+      const shouldOpen = currentX < exportDrawerWidth * 0.72 || v < -0.35;
+      if (shouldOpen) {
+        setIsExportOpen(true);
+        animate(exportX, 0, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
+      } else {
+        setIsExportOpen(false);
+        animate(exportX, exportDrawerWidth, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
+      }
+      setIsSwipingExport(false);
+    } else if (state.mode === 'close-export') {
+      isSwipingExportRef.current = false;
+      const currentX = exportX.get();
+      const shouldClose = currentX > exportDrawerWidth * 0.28 || v > 0.35;
+      if (shouldClose) {
+        setIsExportOpen(false);
+        animate(exportX, exportDrawerWidth, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
+      } else {
+        setIsExportOpen(true);
+        animate(exportX, 0, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
+      }
+      setIsSwipingExport(false);
     }
-
-    setIsSwipingBack(false);
   };
 
   const handleTouchCancel = () => {
@@ -1278,7 +1521,7 @@ export default function DigitalWindow() {
 
       `}</style>
 
-      {/* SCREEN 1: First Page — Apple-Notes-Inspired List View */}
+      {/* SCREEN 1: First Page — Apple-Notes-Inspired List (Mobile) & Gallery (Desktop) */}
       <motion.div
         style={{
           x: listX,
@@ -1289,17 +1532,21 @@ export default function DigitalWindow() {
           pointerEvents: activeScreen === 'list' ? 'auto' : 'none',
         }}
         aria-hidden={activeScreen !== 'list'}
-        className="absolute inset-0 z-10 flex flex-col will-change-transform select-none"
+        className="absolute inset-0 z-10 flex flex-col overflow-hidden overscroll-none will-change-transform select-none"
       >
-        <div className="w-full max-w-3xl mx-auto h-full flex flex-col min-h-0">
+        <div
+          style={{
+            paddingLeft: 'env(safe-area-inset-left, 0px)',
+            paddingRight: 'env(safe-area-inset-right, 0px)',
+          }}
+          className="w-full max-w-6xl mx-auto h-full flex flex-col min-h-0 overflow-hidden"
+        >
           {/* Top Header */}
           <header
             style={{
               paddingTop: 'calc(env(safe-area-inset-top, 0px) + 14px)',
-              paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 16px)',
-              paddingRight: 'calc(env(safe-area-inset-right, 0px) + 16px)',
             }}
-            className="flex flex-col gap-3 pb-3 flex-shrink-0"
+            className="flex flex-col gap-3 px-4 pb-3 sm:px-6 lg:px-10 sm:pt-6 sm:pb-4 flex-shrink-0 touch-none overscroll-none"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -1315,16 +1562,71 @@ export default function DigitalWindow() {
                   <path d="M7 15 L17 15" stroke="#000000" strokeWidth="2.5" strokeLinecap="round" />
                   <path d="M7 21 L13 21" stroke="#000000" strokeWidth="2.5" strokeLinecap="round" />
                 </svg>
-                <div className="flex flex-col min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2.5 min-w-0">
                   <h1 className="text-2xl sm:text-3xl font-black tracking-tight uppercase leading-none truncate">
                     {isSettingsExpanded ? 'SETTINGS' : 'WEB NOTES'}
                   </h1>
+                  {!isSettingsExpanded && notesList.length > 0 && (
+                    <span className="text-[10px] sm:text-xs font-mono font-black uppercase tracking-wider opacity-60 flex-shrink-0 mt-0.5 sm:mt-0">
+                      {notesList.length} {notesList.length === 1 ? 'NOTE' : 'NOTES'}
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
                 {!isSettingsExpanded ? (
                   <>
+                    {/* Desktop quick toggles (Mobile keeps these in bottom bar) */}
+                    {notesList.length > 0 && (
+                      <div className="hidden sm:flex items-center gap-1.5 mr-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFocusMode(p => !p);
+                            if (keySoundsEnabled) playKeySound('Space', keySoundProfile, keySoundVolume);
+                          }}
+                          style={focusMode
+                            ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
+                            : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
+                          }
+                          className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] hover:translate-x-[1px] hover:translate-y-[1px] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                          title={focusMode ? "Focus Mode: ON" : "Focus Mode: OFF"}
+                          aria-label="Toggle focus mode"
+                        >
+                          {focusMode ? <EyeOff size={18} /> : <Eye size={18} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setKeySoundsEnabled(p => !p)}
+                          style={keySoundsEnabled
+                            ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
+                            : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
+                          }
+                          className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] hover:translate-x-[1px] hover:translate-y-[1px] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                          title={keySoundsEnabled ? "Typing Sounds: ON" : "Typing Sounds: OFF"}
+                          aria-label="Toggle typing sounds"
+                        >
+                          {keySoundsEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowStatusBar(p => !p);
+                            if (keySoundsEnabled) playKeySound('Space', keySoundProfile, keySoundVolume);
+                          }}
+                          style={showStatusBar
+                            ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
+                            : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
+                          }
+                          className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] hover:translate-x-[1px] hover:translate-y-[1px] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                          title={showStatusBar ? "Stats Bar: ON" : "Stats Bar: OFF"}
+                          aria-label="Toggle stats bar"
+                        >
+                          <Info size={18} />
+                        </button>
+                      </div>
+                    )}
                     {notesList.length > 1 && (
                       <button
                         type="button"
@@ -1337,7 +1639,7 @@ export default function DigitalWindow() {
                           ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
                           : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
                         }
-                        className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer"
+                        className="hidden sm:flex p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                         title={isRearranging ? "Done Rearranging" : "Rearrange Notes"}
                         aria-label={isRearranging ? "Done rearranging notes" : "Rearrange notes"}
                       >
@@ -1351,7 +1653,7 @@ export default function DigitalWindow() {
                         setIsDarkMode(prev => !prev);
                       }}
                       style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                      className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer"
+                      className="hidden sm:flex p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                       title={isDarkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
                       aria-label="Toggle theme"
                     >
@@ -1364,19 +1666,31 @@ export default function DigitalWindow() {
                         setIsSettingsExpanded(true);
                       }}
                       style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                      className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer"
+                      className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                       title="Settings"
                       aria-label="Open settings"
                     >
                       <Settings size={18} />
                     </button>
+                    {notesList.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={createNewNote}
+                        style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
+                        className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 font-black text-xs uppercase border-[3px] border-black shadow-[3px_3px_0px_#000] hover:translate-x-[1px] hover:translate-y-[1px] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer ml-1"
+                        title="Create new note (Ctrl/Cmd + N)"
+                      >
+                        <Edit3 size={16} />
+                        <span>NEW NOTE</span>
+                      </button>
+                    )}
                   </>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setIsSettingsExpanded(false)}
                     style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
-                    className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer"
+                    className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                     title="Close Settings"
                     aria-label="Close settings"
                   >
@@ -1387,7 +1701,7 @@ export default function DigitalWindow() {
             </div>
 
             {!isSettingsExpanded && !isRearranging && notesList.length > 0 && (
-              <div className="relative">
+              <div className="relative touch-manipulation">
                 <input
                   ref={searchInputRef}
                   type="text"
@@ -1398,7 +1712,7 @@ export default function DigitalWindow() {
                     playClick(e.key);
                   }}
                   style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                  className="w-full pl-10 pr-9 py-2.5 font-mono text-base sm:text-xs font-black uppercase tracking-wider border-[3px] border-black shadow-[3px_3px_0px_#000] placeholder:text-black/40 dark:placeholder:text-[#F4F4F5]/40 focus:outline-none focus:ring-0"
+                  className="w-full pl-10 pr-9 py-2.5 font-mono text-base sm:text-xs font-black uppercase tracking-wider border-[3px] border-black shadow-[3px_3px_0px_#000] placeholder:text-black/40 dark:placeholder:text-[#F4F4F5]/40 focus:outline-none focus:ring-0 touch-manipulation"
                 />
                 <Search
                   size={15}
@@ -1409,7 +1723,7 @@ export default function DigitalWindow() {
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 cursor-pointer touch-manipulation"
                     title="Clear search"
                     aria-label="Clear search"
                   >
@@ -1421,7 +1735,7 @@ export default function DigitalWindow() {
           </header>
 
           {/* Main List / Settings / Empty State Content */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-1 relative">
+          <div className="flex-1 min-h-0 relative overflow-hidden">
             <AnimatePresence initial={false}>
               {isSettingsExpanded ? (
                 <motion.div
@@ -1431,13 +1745,13 @@ export default function DigitalWindow() {
                   exit={{ opacity: 0, x: 24 }}
                   transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                   style={{
-                    gridArea: '1 / 1',
                     paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 16px)',
                     paddingRight: 'calc(env(safe-area-inset-right, 0px) + 16px)',
                     paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
                   }}
-                  className="w-full h-full flex flex-col gap-3 sm:gap-4 min-h-0 justify-between font-sans will-change-transform"
+                  className="absolute inset-0 flex flex-col min-h-0 overflow-hidden font-sans will-change-transform"
                 >
+                <div className="w-full max-w-2xl mx-auto h-full flex flex-col gap-3 sm:gap-4 min-h-0 justify-between">
                 <div className="flex-1 flex flex-col gap-4 min-h-0">
                   {/* Settings Tab Selector */}
                   <div className="grid grid-cols-3 border-[3px] border-black p-0.5 bg-neutral-100 dark:bg-neutral-900 shadow-[2px_2px_0px_#000] flex-shrink-0 text-[10px] sm:text-[10.5px] font-black tracking-wider uppercase">
@@ -1465,7 +1779,7 @@ export default function DigitalWindow() {
                     ))}
                   </div>
 
-                  <div className="flex-1 overflow-y-auto touch-pan-y pr-1 pt-1 custom-scrollbar flex flex-col gap-4 min-h-0">
+                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y pr-1 pt-1 custom-scrollbar flex flex-col gap-4">
                     {settingsTab === 'display' && (
                       <motion.div 
                         initial={{ opacity: 0, y: 4 }}
@@ -1846,6 +2160,7 @@ export default function DigitalWindow() {
                     BACK TO NOTES
                   </button>
                 </div>
+                </div>
               </motion.div>
             ) : (
               <motion.div
@@ -1854,20 +2169,15 @@ export default function DigitalWindow() {
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -24 }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                style={{ gridArea: '1 / 1' }}
-                className="w-full h-full flex flex-col min-h-0 justify-between will-change-transform"
+                className="absolute inset-0 flex flex-col min-h-0 justify-between overflow-hidden will-change-transform"
               >
                 <div
-                  style={{
-                    paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 16px)',
-                    paddingRight: 'calc(env(safe-area-inset-right, 0px) + 16px)',
-                  }}
-                  className="flex-1 flex flex-col gap-3 min-h-0"
+                  className="flex-1 flex flex-col gap-3 min-h-0 px-4 sm:px-6 lg:px-10"
                 >
                   {isRearranging && (
                     <div
                       style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                      className="flex items-center justify-between gap-2 px-3 py-2 border-[3px] border-black font-mono text-[10px] font-black uppercase tracking-wider flex-shrink-0"
+                      className="w-full max-w-3xl mx-auto flex items-center justify-between gap-2 px-3 py-2 border-[3px] border-black font-mono text-[10px] font-black uppercase tracking-wider flex-shrink-0"
                     >
                       <span className="truncate opacity-80">Drag handle or tap arrows</span>
                       <button
@@ -1883,9 +2193,9 @@ export default function DigitalWindow() {
 
                   <div
                     style={{
-                      paddingBottom: notesList.length === 0 ? 'calc(env(safe-area-inset-bottom, 0px) + 16px)' : '16px',
+                      paddingBottom: notesList.length === 0 ? 'calc(env(safe-area-inset-bottom, 0px) + 16px)' : '20px',
                     }}
-                    className="flex-1 overflow-y-auto touch-pan-y pr-1 pt-1 custom-scrollbar flex flex-col gap-3"
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y pt-1 no-scrollbar sm:custom-scrollbar sm:pr-1 flex flex-col gap-3"
                   >
                     {notesList.length === 0 ? (
                       <div className="my-auto py-8 flex flex-col items-center justify-center">
@@ -1931,7 +2241,7 @@ export default function DigitalWindow() {
                         axis="y"
                         values={notesList}
                         onReorder={setNotesList}
-                        className="flex flex-col gap-3"
+                        className="w-full max-w-3xl mx-auto flex flex-col gap-3"
                       >
                         {notesList.map((note, idx) => (
                           <SortableNoteItem
@@ -1952,56 +2262,79 @@ export default function DigitalWindow() {
                     ) : filteredNotes.length === 0 ? (
                       <div 
                         style={{ backgroundColor: themeModeSettings.cardBg, color: '#ef4444' }}
-                        className={`p-6 border-[3px] border-black text-center font-black ${funkyShadow}`}
+                        className={`w-full max-w-md mx-auto my-auto p-6 border-[3px] border-black text-center font-black ${funkyShadow}`}
                       >
                         <p className="text-sm tracking-wide uppercase">NO NOTES FOUND</p>
                         <p className="text-[10px] opacity-60 font-mono mt-1">TRY ANOTHER QUERY</p>
                       </div>
                     ) : (
                       <>
-                        {filteredNotes.map(note => {
-                          const isLastOpened = activeNoteId === note.id;
-                          return (
-                            <div
-                              key={note.id}
-                              onClick={() => openNote(note.id)}
-                              style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                              className={`text-left px-4 py-3.5 sm:px-5 sm:py-4 flex flex-row items-center justify-between gap-3 ${funkyTransition} cursor-pointer group border-[3px] border-black shadow-[4px_4px_0px_#000] [@media(hover:hover)]:hover:shadow-[2px_2px_0px_#000] [@media(hover:hover)]:hover:translate-x-[2px] [@media(hover:hover)]:hover:translate-y-[2px] active:shadow-none active:translate-x-[3px] active:translate-y-[3px]`}
-                            >
-                              <div className="flex flex-col gap-1 flex-1 min-w-0">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  {isLastOpened && (
-                                    <span
-                                      style={{ backgroundColor: themeModeSettings.activeNoteBg }}
-                                      className="w-2.5 h-2.5 border-[2px] border-black flex-shrink-0"
-                                      title="Recent"
-                                    />
-                                  )}
-                                  <span className="font-black truncate text-base sm:text-lg uppercase leading-tight">
-                                    {note.title || 'UNTITLED'}
-                                  </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                          {filteredNotes.map(note => {
+                            const isLastOpened = activeNoteId === note.id;
+                            return (
+                              <div
+                                key={note.id}
+                                onClick={() => openNote(note.id)}
+                                style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
+                                className={`text-left px-4 py-3.5 sm:p-5 sm:min-h-[156px] flex flex-row sm:flex-col items-center sm:items-stretch justify-between gap-3 ${funkyTransition} cursor-pointer group border-[3px] border-black shadow-[4px_4px_0px_#000] [@media(hover:hover)]:hover:shadow-[2px_2px_0px_#000] [@media(hover:hover)]:hover:translate-x-[2px] [@media(hover:hover)]:hover:translate-y-[2px] active:shadow-none active:translate-x-[3px] active:translate-y-[3px]`}
+                              >
+                                <div className="flex flex-col gap-1 sm:gap-2 flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2 min-w-0">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {isLastOpened && (
+                                        <span
+                                          style={{ backgroundColor: themeModeSettings.activeNoteBg }}
+                                          className="w-2.5 h-2.5 border-[2px] border-black flex-shrink-0"
+                                          title="Recent"
+                                        />
+                                      )}
+                                      <span className="font-black truncate text-base sm:text-lg uppercase leading-tight">
+                                        {note.title || 'UNTITLED'}
+                                      </span>
+                                    </div>
+                                    <button 
+                                      onClick={(e) => handleDeleteNote(e, note.id)} 
+                                      className="hidden sm:flex flex-shrink-0 w-7 h-7 cursor-pointer items-center justify-center rounded-sm opacity-45 hover:opacity-100 hover:text-[#ff5555] transition-opacity duration-100 select-none"
+                                      title="Delete note"
+                                      aria-label="Delete note"
+                                    >
+                                      <X size={17} className="stroke-[2.5]" />
+                                    </button>
+                                  </div>
+
+                                  <div className="flex sm:flex-col items-baseline sm:items-stretch gap-2 sm:gap-1 min-w-0 text-xs sm:text-sm font-mono sm:flex-1">
+                                    <span className="sm:hidden font-black opacity-75 flex-shrink-0 text-[11px]">
+                                      {formatNoteDate(note.updatedAt)}
+                                    </span>
+                                    <span className="opacity-65 truncate sm:whitespace-normal sm:line-clamp-3 sm:leading-relaxed">
+                                      {getNotePreviewText(note.content)}
+                                    </span>
+                                  </div>
                                 </div>
-                                <div className="flex items-baseline gap-2 min-w-0 text-xs sm:text-sm font-mono">
-                                  <span className="font-black opacity-75 flex-shrink-0 text-[11px] sm:text-xs">
+
+                                <div className="hidden sm:flex items-center justify-between pt-2.5 mt-1 border-t-2 border-black/15 text-[11px] font-mono">
+                                  <span className="font-black opacity-75">
                                     {formatNoteDate(note.updatedAt)}
                                   </span>
-                                  <span className="opacity-65 truncate">
-                                    {getNotePreviewText(note.content)}
+                                  <span className="font-black uppercase tracking-wider opacity-0 group-hover:opacity-75 transition-opacity">
+                                    OPEN →
                                   </span>
                                 </div>
+
+                                <button 
+                                  onClick={(e) => handleDeleteNote(e, note.id)} 
+                                  className="sm:hidden flex-shrink-0 w-9 h-9 cursor-pointer flex items-center justify-center rounded-sm opacity-65 transition-opacity duration-100 select-none touch-manipulation"
+                                  title="Delete note"
+                                  aria-label="Delete note"
+                                >
+                                  <X size={19} className="stroke-[2.5]" />
+                                </button>
                               </div>
-                              <button 
-                                onClick={(e) => handleDeleteNote(e, note.id)} 
-                                className="flex-shrink-0 w-9 h-9 cursor-pointer flex items-center justify-center rounded-sm opacity-65 sm:opacity-45 hover:opacity-100 hover:text-[#ff5555] transition-opacity duration-100 select-none"
-                                title="Delete note"
-                                aria-label="Delete note"
-                              >
-                                <X size={19} className="stroke-[2.5]" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                        <div className="pt-2">
+                            );
+                          })}
+                        </div>
+                        <div className="pt-2 max-w-md">
                           <PWAInstallButton themeModeSettings={themeModeSettings} variant="sidebar" />
                         </div>
                       </>
@@ -2009,83 +2342,109 @@ export default function DigitalWindow() {
                   </div>
                 </div>
 
-                {/* Apple-Notes-Style Bottom Bar */}
-                {notesList.length > 0 && (
-                  <div
-                    style={{
-                      backgroundColor: themeModeSettings.sidebarBg,
-                      paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 12px)',
-                      paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 16px)',
-                      paddingRight: 'calc(env(safe-area-inset-right, 0px) + 16px)',
-                    }}
-                    className="border-t-[3px] border-black pt-2.5 flex items-center justify-between gap-2 flex-shrink-0"
-                  >
-                    <div className="flex items-center gap-1.5">
+                {/* Apple-Notes-Style Bottom Bar (Mobile Only — holds Theme, Rearrange, Quick Toggles & NEW) */}
+                <div
+                  style={{
+                    backgroundColor: themeModeSettings.sidebarBg,
+                    paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 10px)',
+                  }}
+                  className="sm:hidden border-t-[3px] border-black px-4 pt-2.5 flex items-center justify-between gap-2 flex-shrink-0 touch-none overscroll-none"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (keySoundsEnabled) playKeySound('Space', keySoundProfile, keySoundVolume);
+                        setIsDarkMode(prev => !prev);
+                      }}
+                      style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
+                      className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                      title={isDarkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
+                      aria-label="Toggle theme"
+                    >
+                      {isDarkMode ? <Sun size={16} /> : <Moon size={16} />}
+                    </button>
+
+                    {notesList.length > 1 && (
                       <button
                         type="button"
                         onClick={() => {
-                          setFocusMode(p => !p);
+                          setSearchQuery('');
+                          setIsRearranging(p => !p);
                           if (keySoundsEnabled) playKeySound('Space', keySoundProfile, keySoundVolume);
                         }}
-                        style={focusMode
+                        style={isRearranging
                           ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
                           : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
                         }
-                        className="p-2 border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer"
-                        title={focusMode ? "Focus Mode: ON" : "Focus Mode: OFF"}
-                        aria-label="Toggle focus mode"
+                        className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                        title={isRearranging ? "Done Rearranging" : "Rearrange Notes"}
+                        aria-label={isRearranging ? "Done rearranging notes" : "Rearrange notes"}
                       >
-                        {focusMode ? <EyeOff size={15} /> : <Eye size={15} />}
+                        {isRearranging ? <Check size={16} /> : <ArrowUpDown size={16} />}
                       </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setKeySoundsEnabled(p => !p)}
-                        style={keySoundsEnabled
-                          ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                          : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                        }
-                        className="p-2 border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer"
-                        title={keySoundsEnabled ? "Typing Sounds: ON" : "Typing Sounds: OFF"}
-                        aria-label="Toggle typing sounds"
-                      >
-                        {keySoundsEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowStatusBar(p => !p);
-                          if (keySoundsEnabled) playKeySound('Space', keySoundProfile, keySoundVolume);
-                        }}
-                        style={showStatusBar
-                          ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                          : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                        }
-                        className="p-2 border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer"
-                        title={showStatusBar ? "Stats Bar: ON" : "Stats Bar: OFF"}
-                        aria-label="Toggle stats bar"
-                      >
-                        <Info size={15} />
-                      </button>
-                    </div>
-
-                    <span className="text-[11px] font-mono font-black uppercase tracking-wider opacity-70 truncate">
-                      {notesList.length} {notesList.length === 1 ? 'NOTE' : 'NOTES'}
-                    </span>
+                    )}
 
                     <button
                       type="button"
-                      onClick={createNewNote}
-                      style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 font-black text-xs sm:text-sm uppercase border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer flex-shrink-0`}
-                      title="Create new note"
+                      onClick={() => {
+                        setFocusMode(p => !p);
+                        if (keySoundsEnabled) playKeySound('Space', keySoundProfile, keySoundVolume);
+                      }}
+                      style={focusMode
+                        ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
+                        : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
+                      }
+                      className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                      title={focusMode ? "Focus Mode: ON" : "Focus Mode: OFF"}
+                      aria-label="Toggle focus mode"
                     >
-                      <Edit3 size={16} />
-                      <span>NEW</span>
+                      {focusMode ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setKeySoundsEnabled(p => !p)}
+                      style={keySoundsEnabled
+                        ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
+                        : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
+                      }
+                      className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                      title={keySoundsEnabled ? "Typing Sounds: ON" : "Typing Sounds: OFF"}
+                      aria-label="Toggle typing sounds"
+                    >
+                      {keySoundsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowStatusBar(p => !p);
+                        if (keySoundsEnabled) playKeySound('Space', keySoundProfile, keySoundVolume);
+                      }}
+                      style={showStatusBar
+                        ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
+                        : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
+                      }
+                      className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                      title={showStatusBar ? "Stats Bar: ON" : "Stats Bar: OFF"}
+                      aria-label="Toggle stats bar"
+                    >
+                      <Info size={16} />
                     </button>
                   </div>
-                )}
+
+                  <button
+                    type="button"
+                    onClick={createNewNote}
+                    style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
+                    className="h-9 flex items-center gap-1.5 px-3.5 font-black text-xs uppercase border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer flex-shrink-0 touch-manipulation"
+                    title="Create new note"
+                  >
+                    <Edit3 size={15} />
+                    <span>NEW</span>
+                  </button>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -2222,7 +2581,8 @@ export default function DigitalWindow() {
                   style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
                   onClick={exportNoteAsTxt}
                   className={`${actionBtn}`}
-                  title="Save current note to device as TXT file"
+                  title={isMobile || isTouchDevice ? "Export or share note" : "Save current note to device as TXT file"}
+                  aria-label="Export note"
                 >
                   <Download size={18} />
                 </button>
@@ -2244,7 +2604,7 @@ export default function DigitalWindow() {
         {/* Main Text Area */}
         <main 
           style={hideNavInFocusMode ? { paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)' } : undefined}
-          className={`flex-1 w-full pb-16 pt-4 sm:pt-8 z-10 mx-auto overflow-y-auto touch-pan-y custom-scrollbar flex flex-col items-center editor-wrap-${fontPreference}`}
+          className={`flex-1 min-h-0 w-full pb-16 pt-4 sm:pt-8 z-10 mx-auto overflow-y-auto overscroll-y-contain touch-pan-y custom-scrollbar flex flex-col items-center editor-wrap-${fontPreference}`}
         >
           <div className="w-full max-w-[1600px] px-4 sm:px-12 md:px-20 lg:px-32 xl:px-48 mb-3 sm:mb-4 flex-shrink-0">
             <input
@@ -2466,42 +2826,6 @@ export default function DigitalWindow() {
           )}
         </AnimatePresence>
 
-        {/* Real-time Browser Autosave Status Indicator */}
-        <AnimatePresence>
-          {activeScreen === 'editor' && saveStatus !== 'idle' && !isKeyboardOpen && (
-            <motion.div
-              key="saving-indicator"
-              initial={{ opacity: 0, y: 12, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.96 }}
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              style={{
-                bottom: isMobile 
-                  ? 'calc(env(safe-area-inset-bottom, 0px) + 12px)' 
-                  : 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
-                left: isMobile
-                  ? 'calc(env(safe-area-inset-left, 0px) + 12px)'
-                  : 'calc(env(safe-area-inset-left, 0px) + 16px)',
-                backgroundColor: themeModeSettings.cardBg,
-                color: themeModeSettings.cardText
-              }}
-              className={`fixed z-40 border-[3px] border-black ${funkyShadow} px-2.5 py-1 sm:px-3 sm:py-1.5 font-mono text-[10px] sm:text-xs font-black flex items-center gap-2 sm:gap-2.5 select-none`}
-            >
-              <div className="relative flex h-2 w-2 items-center justify-center">
-                {saveStatus === 'saving' && (
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
-                )}
-                <span className={`relative inline-flex rounded-full h-2 w-2 ${
-                  saveStatus === 'saving' ? 'bg-blue-500' : 'bg-emerald-500'
-                }`} />
-              </div>
-              <span className="uppercase tracking-wider">
-                {saveStatus === 'saving' ? 'saving...' : 'saved to local'}
-              </span>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
         {/* Custom Context Menu */}
         <AnimatePresence>
           {contextMenu && contextMenu.visible && (() => {
@@ -2719,6 +3043,156 @@ export default function DigitalWindow() {
           })()}
         </AnimatePresence>
       </motion.div>
+
+      {/* Export Slide-Out Drawer (Slides in from right side on swipe or mobile Export tap) */}
+      <motion.div
+        style={{
+          opacity: exportBackdropOpacity,
+          pointerEvents: isExportOpen ? 'auto' : 'none',
+        }}
+        onClick={() => setIsExportOpen(false)}
+        aria-hidden={!isExportOpen}
+        className="fixed inset-0 bg-black/50 z-40"
+      />
+      <motion.aside
+        style={{
+          x: exportX,
+          width: `${exportDrawerWidth}px`,
+          backgroundColor: themeModeSettings.sidebarBg,
+          color: themeModeSettings.text,
+          paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)',
+          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
+          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 16px)',
+          pointerEvents: (isExportOpen || isSwipingExport) ? 'auto' : 'none',
+        }}
+        aria-hidden={!isExportOpen && !isSwipingExport}
+        className="fixed top-0 right-0 bottom-0 z-50 pl-4 border-l-[3px] border-black shadow-[-6px_0px_0px_rgba(0,0,0,0.2)] flex flex-col justify-between gap-4 will-change-transform select-none"
+      >
+        <div className="flex flex-col gap-4 min-h-0 flex-1">
+          <div className="flex items-center justify-between border-b-[3px] border-black pb-3 flex-shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
+                className="w-9 h-9 border-[3px] border-black rounded-sm flex items-center justify-center flex-shrink-0 shadow-[2px_2px_0px_#000]"
+              >
+                <Download size={18} />
+              </div>
+              <div className="flex flex-col min-w-0">
+                <h2 className="text-base font-black uppercase tracking-wider leading-tight truncate">
+                  Export Note
+                </h2>
+                <span className="text-[10px] font-mono opacity-65 uppercase truncate">
+                  {getNoteExportPayload().safeFilename}.txt
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsExportOpen(false)}
+              style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
+              className="p-2 border-[3px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer flex-shrink-0"
+              aria-label="Close export drawer"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          {/* Note Preview */}
+          <div
+            style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
+            className="border-[3px] border-black p-3.5 shadow-[3px_3px_0px_#000] flex flex-col gap-1.5 flex-shrink-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-black uppercase text-sm truncate">
+                {activeNote.title || 'UNTITLED'}
+              </span>
+              <span className="text-[10px] font-mono font-bold opacity-60 flex-shrink-0">
+                {words}W • {chars}C
+              </span>
+            </div>
+            <p className="text-xs font-mono opacity-70 line-clamp-3 break-words leading-relaxed select-text">
+              {getNoteExportPayload().plainText}
+            </p>
+          </div>
+
+          {exportFeedback && (
+            <div
+              style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
+              className="border-[3px] border-black px-3 py-2 font-mono text-xs font-black uppercase tracking-wider flex items-center gap-2 shadow-[2px_2px_0px_#000] flex-shrink-0"
+            >
+              <Check size={14} />
+              <span>{exportFeedback}</span>
+            </div>
+          )}
+
+          {/* Export Actions */}
+          <div className="flex flex-col gap-2.5 overflow-y-auto touch-pan-y pr-0.5 custom-scrollbar">
+            <button
+              type="button"
+              onClick={() => void handleShareNote('txt')}
+              style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
+              className={`w-full ${actionBtn} !justify-start !py-3 text-xs sm:text-sm`}
+            >
+              <Share2 size={16} className="flex-shrink-0" />
+              <div className="flex flex-col items-start text-left min-w-0">
+                <span className="leading-tight">Share / Save to Files</span>
+                <span className="text-[9px] font-mono opacity-75 font-bold normal-case">
+                  iOS Files, AirDrop & Android Share
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadNote('txt')}
+              style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
+              className={`w-full ${actionBtn} !justify-start !py-3 text-xs sm:text-sm`}
+            >
+              <Download size={16} className="flex-shrink-0" />
+              <div className="flex flex-col items-start text-left min-w-0">
+                <span className="leading-tight">Download .TXT</span>
+                <span className="text-[9px] font-mono opacity-65 font-bold normal-case">
+                  Plain text file
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadNote('md')}
+              style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
+              className={`w-full ${actionBtn} !justify-start !py-3 text-xs sm:text-sm`}
+            >
+              <FileText size={16} className="flex-shrink-0" />
+              <div className="flex flex-col items-start text-left min-w-0">
+                <span className="leading-tight">Download .MD</span>
+                <span className="text-[9px] font-mono opacity-65 font-bold normal-case">
+                  Markdown with headings & lists
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyExportText()}
+              style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
+              className={`w-full ${actionBtn} !justify-start !py-3 text-xs sm:text-sm`}
+            >
+              <Copy size={16} className="flex-shrink-0" />
+              <div className="flex flex-col items-start text-left min-w-0">
+                <span className="leading-tight">Copy All Text</span>
+                <span className="text-[9px] font-mono opacity-65 font-bold normal-case">
+                  Copy note to clipboard
+                </span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <p className="text-[10px] font-mono opacity-55 uppercase text-center tracking-wider flex-shrink-0">
+          Swipe right to close
+        </p>
+      </motion.aside>
 
       {/* Note Deletion Confirmation Modal (root-level so it works on both List & Editor screens) */}
       <AnimatePresence>
