@@ -248,7 +248,6 @@ export default function DigitalWindow() {
   const [isTouchDevice, setIsTouchDevice] = useState(() => typeof window !== 'undefined' ? window.matchMedia('(pointer: coarse)').matches : false);
   const [viewportWidth, setViewportWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 375);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [isSwipingBack, setIsSwipingBack] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isSwipingExport, setIsSwipingExport] = useState(false);
@@ -325,7 +324,6 @@ export default function DigitalWindow() {
       const vv = window.visualViewport;
       if (vv) {
         document.documentElement.style.setProperty('--app-height', `${vv.height}px`);
-        setIsKeyboardOpen(window.innerWidth < 640 && vv.height < window.innerHeight * 0.78);
       } else {
         document.documentElement.style.setProperty('--app-height', `${window.innerHeight}px`);
       }
@@ -393,24 +391,6 @@ export default function DigitalWindow() {
       return () => clearTimeout(timeout);
     }
   }, [confirmClearActive]);
-
-  // Synchronize HTML/Body Background color and Theme Color Meta tag dynamically for native safe areas (notches/devices status bars)
-  useEffect(() => {
-    let activeBg = themeModeSettings.bg;
-
-    // Set fallback body/html styles to prevent screen flash or mismatched native bouncing borders
-    document.documentElement.style.backgroundColor = activeBg;
-    document.body.style.backgroundColor = activeBg;
-
-    // Synchronize webapp theme-color meta tag for dynamic chrome integration on iOS/Android
-    let metaTag = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement;
-    if (!metaTag) {
-      metaTag = document.createElement('meta');
-      metaTag.name = 'theme-color';
-      document.getElementsByTagName('head')[0].appendChild(metaTag);
-    }
-    metaTag.content = activeBg;
-  }, [isDarkMode, themeModeSettings.bg]);
 
   const [keySoundsEnabled, setKeySoundsEnabled] = useState(() => {
     const saved = localStorage.getItem('digital_window_key_sounds');
@@ -1791,8 +1771,8 @@ export default function DigitalWindow() {
                         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                         className="flex flex-col gap-3"
                       >
-                        {/* Show Clock */}
-                        <div className="flex items-center justify-between w-full p-3 sm:p-4 border-[3px] border-black rounded-sm bg-black/5 relative">
+                        {/* Show Clock (Desktop/Tablet only) */}
+                        <div className="hidden sm:flex items-center justify-between w-full p-3 sm:p-4 border-[3px] border-black rounded-sm bg-black/5 relative">
                           <div className="flex flex-col text-left pr-2 flex-1 min-w-0">
                             <span className="uppercase text-xs font-black tracking-wider leading-tight">Show Clock</span>
                             <span className="text-[10px] font-sans tracking-wide font-medium opacity-60 leading-normal mt-0.5">DISPLAY LOCAL TIME INDICATOR IN STATUS BAR</span>
@@ -2810,16 +2790,16 @@ export default function DigitalWindow() {
         </main>
         
         <AnimatePresence>
-          {activeScreen === 'editor' && showStatusBar && !focusMode && !isKeyboardOpen && (
+          {activeScreen === 'editor' && showStatusBar && !focusMode && (
             <motion.div
               key="status-bar"
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 12 }}
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              exit={{ opacity: 0, y: 10 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               style={{
                 bottom: isMobile 
-                  ? 'calc(env(safe-area-inset-bottom, 0px) + 12px)' 
+                  ? 'calc(env(safe-area-inset-bottom, 0px) + 10px)' 
                   : 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
                 right: isMobile
                   ? 'calc(env(safe-area-inset-right, 0px) + 12px)'
@@ -2827,10 +2807,10 @@ export default function DigitalWindow() {
                 backgroundColor: themeModeSettings.cardBg,
                 color: themeModeSettings.cardText
               }}
-              className={`fixed z-40 border-[3px] border-black ${funkyShadow} px-2.5 py-1 sm:px-4 sm:py-2 font-mono text-[10px] sm:text-xs font-black flex items-center gap-2 sm:gap-4 select-none`}
+              className="absolute z-30 pointer-events-none border-[2.5px] sm:border-[3px] border-black shadow-[2px_2px_0px_#000] sm:shadow-[6px_6px_0px_#000] px-2 py-1 sm:px-4 sm:py-2 font-mono text-[9.5px] sm:text-xs font-black flex items-center gap-1.5 sm:gap-4 select-none"
             >
               <span>{words} WORDS</span>
-              <div className="w-1 h-3 bg-black/40" />
+              <div className="w-[2px] h-2.5 sm:w-1 sm:h-3 bg-black/40" />
               <span>{chars} CHARS</span>
             </motion.div>
           )}
