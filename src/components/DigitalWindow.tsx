@@ -845,6 +845,9 @@ export default function DigitalWindow() {
     velocity: number;
   } | null>(null);
 
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({}),
@@ -854,6 +857,14 @@ export default function DigitalWindow() {
       }),
     ],
     content: activeNote.content,
+    onCreate: ({ editor }) => {
+      setCanUndo(editor.can().undo());
+      setCanRedo(editor.can().redo());
+    },
+    onTransaction: ({ editor }) => {
+      setCanUndo(editor.can().undo());
+      setCanRedo(editor.can().redo());
+    },
     onUpdate: ({ editor }) => {
       updateActiveNote({ content: editor.getHTML() });
     },
@@ -869,14 +880,7 @@ export default function DigitalWindow() {
         }
       }
     },
-  });
-
-  // Keep editor content in sync when switching notes
-  useEffect(() => {
-    if (editor && !editor.isDestroyed && activeNote.content !== editor.getHTML()) {
-      editor.commands.setContent(activeNote.content);
-    }
-  }, [activeNoteId, editor]);
+  }, [activeNoteId]);
 
   // Automatically clean up untitled or unfilled notes that are not active anymore
   useEffect(() => {
@@ -1367,11 +1371,11 @@ export default function DigitalWindow() {
     handleTouchEnd();
   };
 
-  const funkyBorder = 'border-[3px] border-black';
-  const funkyShadow = 'shadow-[6px_6px_0px_#000] [@media(hover:hover)]:hover:shadow-[3px_3px_0px_#000]';
-  const funkyActive = '[@media(hover:hover)]:hover:translate-x-[3px] [@media(hover:hover)]:hover:translate-y-[3px] active:shadow-none active:translate-x-[4px] active:translate-y-[4px]';
+  const funkyBorder = 'border-[2.5px] sm:border-[3px] border-black';
+  const funkyShadow = 'shadow-[3px_3px_0px_#000] sm:shadow-[6px_6px_0px_#000] [@media(hover:hover)]:hover:shadow-[3px_3px_0px_#000]';
+  const funkyActive = '[@media(hover:hover)]:hover:translate-x-[3px] [@media(hover:hover)]:hover:translate-y-[3px] active:shadow-none active:translate-x-[3px] sm:active:translate-x-[4px] active:translate-y-[3px] sm:active:translate-y-[4px]';
   const funkyTransition = 'transition-[transform,box-shadow,background-color,color,opacity] duration-150 ease-out';
-  const actionBtn = `flex flex-shrink-0 whitespace-nowrap items-center justify-center gap-1.5 sm:gap-2 px-2.5 py-1.5 sm:px-4 sm:py-2 font-black ${funkyTransition} ${funkyBorder} ${funkyShadow} ${funkyActive} uppercase cursor-pointer`;
+  const actionBtn = `flex flex-shrink-0 whitespace-nowrap items-center justify-center gap-1 sm:gap-2 px-2 py-1 sm:px-4 sm:py-2 text-xs sm:text-sm font-black ${funkyTransition} ${funkyBorder} ${funkyShadow} ${funkyActive} uppercase cursor-pointer`;
   const hideNavInFocusMode = focusMode && (isMobile || isTouchDevice);
 
   return (
@@ -1666,11 +1670,11 @@ export default function DigitalWindow() {
                         setIsSettingsExpanded(true);
                       }}
                       style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                      className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                      className="p-1.5 sm:p-2 border-[2.5px] sm:border-[3px] border-black shadow-[2px_2px_0px_#000] sm:shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                       title="Settings"
                       aria-label="Open settings"
                     >
-                      <Settings size={18} />
+                      <Settings className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
                     </button>
                     {notesList.length > 0 && (
                       <button
@@ -1690,11 +1694,11 @@ export default function DigitalWindow() {
                     type="button"
                     onClick={() => setIsSettingsExpanded(false)}
                     style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
-                    className="p-2 border-[3px] border-black shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                    className="p-1.5 sm:p-2 border-[2.5px] sm:border-[3px] border-black shadow-[2px_2px_0px_#000] sm:shadow-[3px_3px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                     title="Close Settings"
                     aria-label="Close settings"
                   >
-                    <X size={18} />
+                    <X className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
                   </button>
                 )}
               </div>
@@ -2346,9 +2350,9 @@ export default function DigitalWindow() {
                 <div
                   style={{
                     backgroundColor: themeModeSettings.sidebarBg,
-                    paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 10px)',
+                    paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 8px)',
                   }}
-                  className="sm:hidden border-t-[3px] border-black px-4 pt-2.5 flex items-center justify-between gap-2 flex-shrink-0 touch-none overscroll-none"
+                  className="sm:hidden border-t-[2.5px] border-black px-4 pt-2 flex items-center justify-between gap-2 flex-shrink-0 touch-none overscroll-none"
                 >
                   <div className="flex items-center gap-1.5">
                     <button
@@ -2358,11 +2362,11 @@ export default function DigitalWindow() {
                         setIsDarkMode(prev => !prev);
                       }}
                       style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                      className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                      className="w-8 h-8 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                       title={isDarkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
                       aria-label="Toggle theme"
                     >
-                      {isDarkMode ? <Sun size={16} /> : <Moon size={16} />}
+                      {isDarkMode ? <Sun size={14} /> : <Moon size={14} />}
                     </button>
 
                     {notesList.length > 1 && (
@@ -2377,11 +2381,11 @@ export default function DigitalWindow() {
                           ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
                           : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
                         }
-                        className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                        className="w-8 h-8 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                         title={isRearranging ? "Done Rearranging" : "Rearrange Notes"}
                         aria-label={isRearranging ? "Done rearranging notes" : "Rearrange notes"}
                       >
-                        {isRearranging ? <Check size={16} /> : <ArrowUpDown size={16} />}
+                        {isRearranging ? <Check size={14} /> : <ArrowUpDown size={14} />}
                       </button>
                     )}
 
@@ -2395,11 +2399,11 @@ export default function DigitalWindow() {
                         ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
                         : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
                       }
-                      className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                      className="w-8 h-8 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                       title={focusMode ? "Focus Mode: ON" : "Focus Mode: OFF"}
                       aria-label="Toggle focus mode"
                     >
-                      {focusMode ? <EyeOff size={16} /> : <Eye size={16} />}
+                      {focusMode ? <EyeOff size={14} /> : <Eye size={14} />}
                     </button>
 
                     <button
@@ -2409,11 +2413,11 @@ export default function DigitalWindow() {
                         ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
                         : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
                       }
-                      className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                      className="w-8 h-8 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                       title={keySoundsEnabled ? "Typing Sounds: ON" : "Typing Sounds: OFF"}
                       aria-label="Toggle typing sounds"
                     >
-                      {keySoundsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                      {keySoundsEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
                     </button>
 
                     <button
@@ -2426,11 +2430,11 @@ export default function DigitalWindow() {
                         ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
                         : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
                       }
-                      className="w-9 h-9 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
+                      className="w-8 h-8 flex items-center justify-center border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer touch-manipulation"
                       title={showStatusBar ? "Stats Bar: ON" : "Stats Bar: OFF"}
                       aria-label="Toggle stats bar"
                     >
-                      <Info size={16} />
+                      <Info size={14} />
                     </button>
                   </div>
 
@@ -2438,10 +2442,10 @@ export default function DigitalWindow() {
                     type="button"
                     onClick={createNewNote}
                     style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
-                    className="h-9 flex items-center gap-1.5 px-3.5 font-black text-xs uppercase border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer flex-shrink-0 touch-manipulation"
+                    className="h-8 flex items-center gap-1 px-3 font-black text-[11px] uppercase border-[2.5px] border-black shadow-[2px_2px_0px_#000] active:shadow-none active:translate-x-[2px] active:translate-y-[2px] transition-transform cursor-pointer flex-shrink-0 touch-manipulation"
                     title="Create new note"
                   >
-                    <Edit3 size={15} />
+                    <Edit3 size={13} />
                     <span>NEW</span>
                   </button>
                 </div>
@@ -2507,7 +2511,7 @@ export default function DigitalWindow() {
                   title="Back to Notes"
                   aria-label="Back to Notes"
                 >
-                  <ArrowLeft size={18} className="flex-shrink-0" />
+                  <ArrowLeft className="w-4 h-4 sm:w-[18px] sm:h-[18px] flex-shrink-0" />
                   <span>NOTES</span>
                 </button>
               </div>
@@ -2542,7 +2546,7 @@ export default function DigitalWindow() {
               
               <div className="flex sm:flex-1 flex-row justify-end items-center gap-1.5 sm:gap-4 flex-shrink-0">
                 <AnimatePresence>
-                  {editor && !editor.isDestroyed && editor.can().undo() && (
+                  {editor && !editor.isDestroyed && canUndo && (
                     <motion.button
                       key="undo-btn"
                       initial={{ opacity: 0, scale: 0.85, x: 8 }}
@@ -2553,14 +2557,15 @@ export default function DigitalWindow() {
                       onClick={() => editor.chain().focus().undo().run()}
                       className={`${actionBtn}`}
                       title="Undo"
+                      aria-label="Undo"
                     >
-                      <Undo size={18} />
+                      <Undo className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
                     </motion.button>
                   )}
                 </AnimatePresence>
      
                 <AnimatePresence>
-                  {editor && !editor.isDestroyed && editor.can().redo() && (
+                  {editor && !editor.isDestroyed && canRedo && (
                     <motion.button
                       key="redo-btn"
                       initial={{ opacity: 0, scale: 0.85, x: 8 }}
@@ -2571,8 +2576,9 @@ export default function DigitalWindow() {
                       onClick={() => editor.chain().focus().redo().run()}
                       className={`${actionBtn}`}
                       title="Redo"
+                      aria-label="Redo"
                     >
-                      <Redo size={18} />
+                      <Redo className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
                     </motion.button>
                   )}
                 </AnimatePresence>
@@ -2584,7 +2590,7 @@ export default function DigitalWindow() {
                   title={isMobile || isTouchDevice ? "Export or share note" : "Save current note to device as TXT file"}
                   aria-label="Export note"
                 >
-                  <Download size={18} />
+                  <Download className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
                 </button>
      
                 <button
@@ -2594,7 +2600,11 @@ export default function DigitalWindow() {
                   title={isFullscreen || (isMobile && focusMode) ? "Exit fullscreen" : "Fullscreen shortcut"}
                   aria-label="Toggle fullscreen"
                 >
-                  {isFullscreen || (isMobile && focusMode) ? <Minimize2 size={18} /> : <Maximize size={18} />}
+                  {isFullscreen || (isMobile && focusMode) ? (
+                    <Minimize2 className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                  ) : (
+                    <Maximize className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                  )}
                 </button>
               </div>
             </>
