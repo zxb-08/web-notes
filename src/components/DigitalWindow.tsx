@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence, Reorder } from 'motion/react';
-import { Maximize, Minimize2, Edit3, Moon, Sun, Menu as MenuIcon, Plus, X, Bold, Italic, Underline as UnderlineIcon, Strikethrough, Heading1, Heading2, Heading3, Type, List, ListOrdered, Quote, Undo, Redo, Settings, Search, Download, ChevronDown, ChevronUp, Trash2, Check, Eye, EyeOff, Clock, Minus, Eraser, Info, Copy, Clipboard, Sparkles, Shield, Keyboard, Volume2, VolumeX, ArrowUpDown } from 'lucide-react';
+import { motion, AnimatePresence, Reorder, useMotionValue, useTransform, animate } from 'motion/react';
+import { Maximize, Minimize2, Edit3, Moon, Sun, Menu as MenuIcon, Plus, X, Bold, Italic, Underline as UnderlineIcon, Strikethrough, Heading1, Heading2, Heading3, Type, List, ListOrdered, Quote, Undo, Redo, Settings, Search, Download, ChevronUp, Trash2, Check, Eye, EyeOff, Clock, Minus, Eraser, Info, Copy, Clipboard, Sparkles, Shield, Keyboard, Volume2, VolumeX, ArrowUpDown } from 'lucide-react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import StarterKit from '@tiptap/starter-kit';
@@ -225,10 +225,18 @@ export default function DigitalWindow() {
   const [isRearranging, setIsRearranging] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'display' | 'themes' | 'sound' | 'cloud'>('display');
   const isSidebarOpen = isSidebarPinned || isSidebarHovered;
-  const [isMobile, setIsMobile] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' ? window.innerWidth < 640 : false);
+  const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
+  const [isTouchDevice, setIsTouchDevice] = useState(() => typeof window !== 'undefined' ? window.matchMedia('(pointer: coarse)').matches : false);
+  const [viewportWidth, setViewportWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 375);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
-  const [isEditorFocused, setIsEditorFocused] = useState(false);
+  const [isSwipingDrawer, setIsSwipingDrawer] = useState(false);
+
+  const drawerWidth = isMobile ? viewportWidth : 384;
+  const sidebarX = useMotionValue(isSidebarOpen ? 0 : -drawerWidth);
+  const backdropOpacity = useTransform(sidebarX, [-drawerWidth, 0], [0, 0.55]);
+  const isSwipingRef = React.useRef(false);
 
   useEffect(() => {
     if (!isSidebarOpen) {
@@ -243,13 +251,28 @@ export default function DigitalWindow() {
   }, [notesList.length, isRearranging]);
 
   useEffect(() => {
-    const checkMobile = () => {
+    const checkViewport = () => {
+      setViewportWidth(window.innerWidth);
       setIsMobile(window.innerWidth < 640);
+      setIsDesktop(window.innerWidth >= 1024);
+      setIsTouchDevice(window.matchMedia('(pointer: coarse)').matches);
     };
-    checkMobile();
-    window.addEventListener('resize', checkMobile);
-    return () => window.removeEventListener('resize', checkMobile);
+    checkViewport();
+    window.addEventListener('resize', checkViewport);
+    return () => window.removeEventListener('resize', checkViewport);
   }, []);
+
+  useEffect(() => {
+    if (isDesktop || isSwipingRef.current) return;
+    const targetX = isSidebarOpen ? 0 : -drawerWidth;
+    const controls = animate(sidebarX, targetX, {
+      type: 'spring',
+      stiffness: 420,
+      damping: 40,
+      mass: 0.85,
+    });
+    return () => controls.stop();
+  }, [isSidebarOpen, isDesktop, drawerWidth]);
 
   useEffect(() => {
     const updateViewport = () => {
@@ -601,7 +624,17 @@ export default function DigitalWindow() {
   const hoverRef = React.useRef(false);
   const hoverTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
-  const swipeTouchRef = React.useRef<{ x: number; y: number; time: number; ignored: boolean } | null>(null);
+  const swipeTouchRef = React.useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastTime: number;
+    isOpening: boolean;
+    isClosing: boolean;
+    lockedAxis: 'x' | 'y' | null;
+    ignored: boolean;
+    velocity: number;
+  } | null>(null);
 
   const editor = useEditor({
     extensions: [
@@ -612,8 +645,6 @@ export default function DigitalWindow() {
       }),
     ],
     content: activeNote.content,
-    onFocus: () => setIsEditorFocused(true),
-    onBlur: () => setIsEditorFocused(false),
     onUpdate: ({ editor }) => {
       // Need to extract plain text for the sidebar preview, but save HTML as the active note content
       // Let's just save HTML as content, we will use a small helper to strip tags for the sidebar
@@ -1006,7 +1037,7 @@ export default function DigitalWindow() {
 
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) {
+    if (isDesktop || e.touches.length !== 1) {
       swipeTouchRef.current = null;
       return;
     }
@@ -1015,55 +1046,113 @@ export default function DigitalWindow() {
       target?.closest('input[type="range"], [data-no-swipe="true"], .ProseMirror-selectednode')
     );
     const touch = e.touches[0];
+    const isOpening = !isSidebarOpen && touch.clientX <= Math.max(120, window.innerWidth * 0.42);
+    const isClosing = isSidebarOpen && !isRearranging;
+
     swipeTouchRef.current = {
-      x: touch.clientX,
-      y: touch.clientY,
-      time: Date.now(),
-      ignored: isIgnoredTarget,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      lastX: touch.clientX,
+      lastTime: Date.now(),
+      isOpening,
+      isClosing,
+      lockedAxis: null,
+      ignored: isIgnoredTarget || (!isOpening && !isClosing),
+      velocity: 0,
     };
   };
 
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    const start = swipeTouchRef.current;
-    swipeTouchRef.current = null;
-    if (!start || start.ignored || e.changedTouches.length !== 1) return;
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const state = swipeTouchRef.current;
+    if (!state || state.ignored || e.touches.length !== 1) return;
 
-    const touch = e.changedTouches[0];
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
-    const elapsed = Date.now() - start.time;
-
-    // Require clear horizontal swipe gesture
-    if (elapsed > 650 || Math.abs(dx) < 52 || Math.abs(dx) < Math.abs(dy) * 1.45) {
-      return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - state.startX;
+    const dy = touch.clientY - state.startY;
+    const now = Date.now();
+    const dt = now - state.lastTime;
+    if (dt > 0) {
+      state.velocity = (touch.clientX - state.lastX) / dt;
     }
+    state.lastX = touch.clientX;
+    state.lastTime = now;
 
-    if (!isSidebarOpen && dx > 0 && start.x <= Math.max(120, window.innerWidth * 0.35)) {
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
+    if (state.lockedAxis === null) {
+      if (Math.abs(dx) < 7 && Math.abs(dy) < 7) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.15) {
+        state.lockedAxis = 'y';
+        return;
       }
-      setIsSidebarPinned(true);
-    } else if (isSidebarOpen && !isRearranging && dx < 0) {
-      setIsRearranging(false);
-      setIsSidebarPinned(false);
-      setIsSidebarHovered(false);
+      if ((state.isOpening && dx > 7) || (state.isClosing && dx < -7)) {
+        state.lockedAxis = 'x';
+        isSwipingRef.current = true;
+        setIsSwipingDrawer(true);
+        sidebarX.stop();
+        if (state.isOpening && document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      } else {
+        state.lockedAxis = 'y';
+        return;
+      }
     }
+
+    if (state.lockedAxis === 'x') {
+      const nextX = state.isOpening
+        ? Math.min(0, Math.max(-drawerWidth, -drawerWidth + dx))
+        : Math.min(0, Math.max(-drawerWidth, dx));
+      sidebarX.set(nextX);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    const state = swipeTouchRef.current;
+    swipeTouchRef.current = null;
+    if (!state || state.lockedAxis !== 'x') return;
+
+    isSwipingRef.current = false;
+    const currentX = sidebarX.get();
+    const v = state.velocity;
+
+    if (state.isOpening) {
+      const shouldOpen = currentX > -drawerWidth * 0.72 || v > 0.35;
+      if (shouldOpen) {
+        setIsSidebarPinned(true);
+        animate(sidebarX, 0, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
+      } else {
+        animate(sidebarX, -drawerWidth, { type: 'spring', stiffness: 440, damping: 42, mass: 0.85 });
+      }
+    } else if (state.isClosing) {
+      const shouldClose = currentX < -drawerWidth * 0.25 || v < -0.35;
+      if (shouldClose) {
+        setIsRearranging(false);
+        setIsSidebarPinned(false);
+        setIsSidebarHovered(false);
+        animate(sidebarX, -drawerWidth, { type: 'spring', stiffness: 440, damping: 42, mass: 0.85 });
+      } else {
+        animate(sidebarX, 0, { type: 'spring', stiffness: 420, damping: 40, mass: 0.85 });
+      }
+    }
+
+    setIsSwipingDrawer(false);
   };
 
   const handleTouchCancel = () => {
-    swipeTouchRef.current = null;
+    handleTouchEnd();
   };
 
   const funkyBorder = 'border-[3px] border-black';
-  const funkyShadow = 'shadow-[6px_6px_0px_#000] hover:shadow-[3px_3px_0px_#000]';
-  const funkyActive = 'hover:translate-x-[3px] hover:translate-y-[3px] active:shadow-none active:translate-x-[6px] active:translate-y-[6px]';
-  const funkyTransition = 'transition-all duration-75 ease-out';
+  const funkyShadow = 'shadow-[6px_6px_0px_#000] [@media(hover:hover)]:hover:shadow-[3px_3px_0px_#000]';
+  const funkyActive = '[@media(hover:hover)]:hover:translate-x-[3px] [@media(hover:hover)]:hover:translate-y-[3px] active:shadow-none active:translate-x-[4px] active:translate-y-[4px]';
+  const funkyTransition = 'transition-[transform,box-shadow,background-color,color,opacity] duration-150 ease-out';
   const actionBtn = `flex flex-shrink-0 whitespace-nowrap items-center justify-center gap-1.5 sm:gap-2 px-2.5 py-1.5 sm:px-4 sm:py-2 font-black ${funkyTransition} ${funkyBorder} ${funkyShadow} ${funkyActive} uppercase cursor-pointer`;
+  const hideNavInFocusMode = focusMode && (isMobile || isTouchDevice);
 
   return (
     <div 
       onContextMenu={handleContextMenu}
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchCancel}
       style={{ 
@@ -1204,18 +1293,6 @@ export default function DigitalWindow() {
           color: ${themeModeSettings.text}99 !important;
         }
 
-        /* Prevent touch devices from being trapped in Focus Mode by keeping the top-right menu button clearly reachable */
-        @media (pointer: coarse) {
-          .focus-mode-nav-hidden {
-            opacity: 0.75 !important;
-          }
-          .focus-mode-nav-hidden:hover,
-          .focus-mode-nav-hidden:active,
-          .focus-mode-nav-hidden:focus-within {
-            opacity: 1 !important;
-          }
-        }
-
       `}</style>
 
       {/* Extreme Left Hover Detector Strip (desktop hover devices only) */}
@@ -1228,55 +1305,51 @@ export default function DigitalWindow() {
         />
       )}
 
-      {/* Sidebar Overlay on Mobile/Tablet */}
-      <AnimatePresence>
-        {isSidebarOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.5 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-            onClick={() => {
-              setIsSidebarPinned(false);
-              setIsSidebarHovered(false);
-            }}
-            className="fixed inset-0 bg-black/60 z-45 lg:hidden cursor-pointer"
-          />
-        )}
-      </AnimatePresence>
+      {/* Sidebar Overlay on Mobile/Tablet (tracks drawer slide continuously at 60fps) */}
+      {!isDesktop && (
+        <motion.div
+          style={{
+            opacity: backdropOpacity,
+            pointerEvents: isSidebarOpen ? 'auto' : 'none',
+          }}
+          aria-hidden={!isSidebarOpen}
+          onClick={() => {
+            setIsSidebarPinned(false);
+            setIsSidebarHovered(false);
+          }}
+          className="fixed inset-0 bg-black z-45 cursor-pointer will-change-[opacity]"
+        />
+      )}
 
-      {/* Sidebar Push Area */}
+      {/* Sidebar Push Area (Desktop) / GPU Slide Drawer (Mobile & Tablet) */}
       <motion.div
         initial={false}
-        animate={{ 
-          width: isSidebarOpen ? (isMobile ? "100vw" : "384px") : "0px",
-        }}
-        style={{
+        animate={isDesktop ? { width: isSidebarOpen ? 384 : 0 } : undefined}
+        transition={isDesktop ? { type: "spring", stiffness: 420, damping: 40, mass: 0.85 } : undefined}
+        style={isDesktop ? {
           backgroundColor: themeModeSettings.sidebarBg,
           color: themeModeSettings.text
-        }}
-        transition={{ 
-          type: "spring",
-          stiffness: 320,
-          damping: 26
+        } : {
+          width: isMobile ? '100vw' : '384px',
+          x: sidebarX,
+          backgroundColor: themeModeSettings.sidebarBg,
+          color: themeModeSettings.text
         }}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onClick={() => {
           setIsSidebarPinned(true);
         }}
-        className="sidebar-container h-full z-50 flex-shrink-0 overflow-hidden border-r border-black/10 absolute lg:relative left-0 top-0 bottom-0 transition-colors duration-200 select-none"
+        className={`sidebar-container h-full z-50 flex-shrink-0 overflow-hidden border-r border-black/10 select-none ${
+          isDesktop
+            ? 'relative'
+            : `fixed left-0 top-0 bottom-0 will-change-transform ${(isSidebarOpen || isSwipingDrawer) ? 'pointer-events-auto' : 'pointer-events-none'}`
+        }`}
       >
         <motion.div 
           initial={false}
-          animate={{
-            x: isSidebarOpen ? 0 : (isMobile ? "-100vw" : "-384px")
-          }}
-          transition={{
-            type: "spring",
-            stiffness: 320,
-            damping: 26
-          }}
+          animate={isDesktop ? { x: isSidebarOpen ? 0 : -384 } : { x: 0 }}
+          transition={isDesktop ? { type: "spring", stiffness: 420, damping: 40, mass: 0.85 } : { duration: 0 }}
           style={{
             paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)',
             paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
@@ -1286,16 +1359,16 @@ export default function DigitalWindow() {
           className="w-[100vw] sm:w-[381px] flex-shrink-0 h-full flex flex-col gap-4 sm:gap-6 font-sans justify-between box-border min-h-0"
         >
           <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-1 relative">
-            <AnimatePresence>
+            <AnimatePresence initial={false}>
               {isSettingsExpanded ? (
                 <motion.div
                   key="settings-group"
-                  initial={{ opacity: 0, x: -20 }}
+                  initial={{ opacity: 0, x: 24 }}
                   animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 20 }}
-                  transition={{ type: "spring", stiffness: 320, damping: 26 }}
+                  exit={{ opacity: 0, x: 24 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                   style={{ gridArea: '1 / 1' }}
-                  className="w-full h-full flex flex-col gap-3 sm:gap-4 min-h-0 justify-between font-sans"
+                  className="w-full h-full flex flex-col gap-3 sm:gap-4 min-h-0 justify-between font-sans will-change-transform"
                 >
                 <div className="flex-1 flex flex-col gap-4 min-h-0">
                   <div className="flex justify-between items-center px-1 flex-shrink-0 pb-1.5 border-b-[3px] border-black">
@@ -1330,11 +1403,12 @@ export default function DigitalWindow() {
                     ))}
                   </div>
 
-                  <div className="flex-1 overflow-y-auto pr-1 pt-1 custom-scrollbar flex flex-col gap-4 min-h-0">
+                  <div className="flex-1 overflow-y-auto touch-pan-y pr-1 pt-1 custom-scrollbar flex flex-col gap-4 min-h-0">
                     {settingsTab === 'display' && (
                       <motion.div 
-                        initial={{ opacity: 0, y: 5 }}
+                        initial={{ opacity: 0, y: 4 }}
                         animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                         className="flex flex-col gap-3"
                       >
                         {/* Show Clock */}
@@ -1355,13 +1429,12 @@ export default function DigitalWindow() {
                             title={`Turn clock ${showClock ? 'OFF' : 'ON'}`}
                           >
                             <motion.div 
-                              layout
                               style={{
                                 backgroundColor: showClock ? themeModeSettings.activeNoteText : themeModeSettings.cardText,
                               }}
                               className="w-[16px] h-[16px] border-[2px] border-black flex-shrink-0 rounded-[1px] shadow-[1px_1px_0px_rgba(0,0,0,0.15)]"
                               animate={{ x: showClock ? 20 : 0 }}
-                              transition={{ type: "spring", stiffness: 380, damping: 28, mass: 0.7 }}
+                              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                             />
                           </button>
                         </div>
@@ -1384,13 +1457,12 @@ export default function DigitalWindow() {
                             title={`Turn stats ${showStatusBar ? 'OFF' : 'ON'}`}
                           >
                             <motion.div 
-                              layout
                               style={{
                                 backgroundColor: showStatusBar ? themeModeSettings.activeNoteText : themeModeSettings.cardText,
                               }}
                               className="w-[16px] h-[16px] border-[2px] border-black flex-shrink-0 rounded-[1px] shadow-[1px_1px_0px_rgba(0,0,0,0.15)]"
                               animate={{ x: showStatusBar ? 20 : 0 }}
-                              transition={{ type: "spring", stiffness: 380, damping: 28, mass: 0.7 }}
+                              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                             />
                           </button>
                         </div>
@@ -1413,13 +1485,12 @@ export default function DigitalWindow() {
                             title={`Turn focus mode ${focusMode ? 'OFF' : 'ON'}`}
                           >
                             <motion.div 
-                              layout
                               style={{
                                 backgroundColor: focusMode ? themeModeSettings.activeNoteText : themeModeSettings.cardText,
                               }}
                               className="w-[16px] h-[16px] border-[2px] border-black flex-shrink-0 rounded-[1px] shadow-[1px_1px_0px_rgba(0,0,0,0.15)]"
                               animate={{ x: focusMode ? 20 : 0 }}
-                              transition={{ type: "spring", stiffness: 380, damping: 28, mass: 0.7 }}
+                              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                             />
                           </button>
                         </div>
@@ -1442,13 +1513,12 @@ export default function DigitalWindow() {
                             title={`Turn backdrop grid ${showGridBg ? 'OFF' : 'ON'}`}
                           >
                             <motion.div 
-                              layout
                               style={{
                                 backgroundColor: showGridBg ? themeModeSettings.activeNoteText : themeModeSettings.cardText,
                               }}
                               className="w-[16px] h-[16px] border-[2px] border-black flex-shrink-0 rounded-[1px] shadow-[1px_1px_0px_rgba(0,0,0,0.15)]"
                               animate={{ x: showGridBg ? 20 : 0 }}
-                              transition={{ type: "spring", stiffness: 380, damping: 28, mass: 0.7 }}
+                              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                             />
                           </button>
                         </div>
@@ -1589,13 +1659,12 @@ export default function DigitalWindow() {
                               title={`Turn typing clicks ${keySoundsEnabled ? 'OFF' : 'ON'}`}
                             >
                               <motion.div 
-                                layout
                                 style={{
                                   backgroundColor: keySoundsEnabled ? themeModeSettings.activeNoteText : themeModeSettings.cardText,
                                 }}
                                 className="w-[16px] h-[16px] border-[2px] border-black flex-shrink-0 rounded-[1px] shadow-[1px_1px_0px_rgba(0,0,0,0.15)]"
                                 animate={{ x: keySoundsEnabled ? 20 : 0 }}
-                                transition={{ type: "spring", stiffness: 380, damping: 28, mass: 0.7 }}
+                                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                               />
                             </button>
                           </div>
@@ -1685,13 +1754,12 @@ export default function DigitalWindow() {
                                   title={`Turn return bell ${bellSoundEnabled ? 'OFF' : 'ON'}`}
                                 >
                                   <motion.div 
-                                    layout
                                     style={{
                                       backgroundColor: bellSoundEnabled ? themeModeSettings.activeNoteText : themeModeSettings.cardText,
                                     }}
                                     className="w-[16px] h-[16px] border-[2px] border-black flex-shrink-0 rounded-[1px] shadow-[1px_1px_0px_rgba(0,0,0,0.15)]"
                                     animate={{ x: bellSoundEnabled ? 20 : 0 }}
-                                    transition={{ type: "spring", stiffness: 380, damping: 28, mass: 0.7 }}
+                                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                                   />
                                 </button>
                               </div>
@@ -1724,12 +1792,12 @@ export default function DigitalWindow() {
             ) : (
               <motion.div
                 key="notes-group"
-                initial={{ opacity: 0, x: 20 }}
+                initial={{ opacity: 0, x: -24 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -20 }}
-                transition={{ type: "spring", stiffness: 320, damping: 26 }}
+                exit={{ opacity: 0, x: -24 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 style={{ gridArea: '1 / 1' }}
-                className="w-full h-full flex flex-col gap-3 sm:gap-4 min-h-0 justify-between"
+                className="w-full h-full flex flex-col gap-3 sm:gap-4 min-h-0 justify-between will-change-transform"
               >
                 <div className="flex-1 flex flex-col gap-4 min-h-0">
                   <div className="flex justify-between items-center px-1 flex-shrink-0 pb-3 border-b-[3px] border-black/15 dark:border-white/10">
@@ -1951,7 +2019,7 @@ export default function DigitalWindow() {
                     </div>
                   )}
                   
-                  <div className="flex-1 overflow-y-auto pb-4 pr-1 pt-1 custom-scrollbar flex flex-col gap-4">
+                  <div className="flex-1 overflow-y-auto touch-pan-y pb-4 pr-1 pt-1 custom-scrollbar flex flex-col gap-4">
                     {isRearranging ? (
                       <Reorder.Group
                         axis="y"
@@ -2038,19 +2106,21 @@ export default function DigitalWindow() {
         {/* Top Navbar */}
         <nav 
           style={{
-            paddingTop: 'calc(env(safe-area-inset-top, 0px) + 12px)',
+            paddingTop: hideNavInFocusMode ? 0 : 'calc(env(safe-area-inset-top, 0px) + 12px)',
             paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 16px)',
             paddingRight: 'calc(env(safe-area-inset-right, 0px) + 16px)'
           }}
-          className={`w-full flex flex-row ${focusMode ? 'justify-start' : 'justify-between'} items-center gap-2 sm:gap-6 font-bold text-sm tracking-wide relative z-20 flex-shrink-0 transition-opacity duration-300 select-none ${
-            focusMode
-              ? 'focus-mode-nav-hidden opacity-0 hover:opacity-100 focus-within:opacity-100'
-              : 'opacity-100'
+          className={`w-full flex flex-row ${focusMode ? 'justify-start' : 'justify-between'} items-center gap-2 sm:gap-6 font-bold text-sm tracking-wide relative z-20 flex-shrink-0 transition-opacity duration-200 select-none ${
+            hideNavInFocusMode
+              ? 'h-0 overflow-hidden opacity-0 pointer-events-none'
+              : focusMode
+                ? 'focus-mode-nav-hidden opacity-0 hover:opacity-100 focus-within:opacity-100'
+                : 'opacity-100'
           }`}
         >
           {focusMode ? (
             <div className="flex flex-row justify-start items-center flex-shrink-0">
-              {!isSidebarOpen && (
+              {!isSidebarOpen && !hideNavInFocusMode && (
                 <button
                   style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
                   onMouseEnter={() => handleMouseEnter(750)}
@@ -2166,18 +2236,6 @@ export default function DigitalWindow() {
      
                 <button
                   style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
-                  onClick={() => {
-                    if (keySoundsEnabled) playKeySound('Space', keySoundProfile);
-                    setIsDarkMode(prev => !prev);
-                  }}
-                  className={`${actionBtn}`}
-                  title="Toggle theme"
-                >
-                  {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
-                </button>
-     
-                <button
-                  style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
                   onClick={toggleFullscreen}
                   className={`${actionBtn}`}
                   title={isFullscreen || (isMobile && focusMode) ? "Exit fullscreen" : "Fullscreen shortcut"}
@@ -2192,7 +2250,7 @@ export default function DigitalWindow() {
  
         {/* Main Text Area */}
         <main 
-          className={`flex-1 w-full ${(isMobile && (isKeyboardOpen || isEditorFocused)) ? 'pb-6' : 'pb-16'} pt-4 sm:pt-8 z-10 mx-auto overflow-y-auto custom-scrollbar flex flex-col items-center editor-wrap-${fontPreference}`}
+          className={`flex-1 w-full pb-16 pt-4 sm:pt-8 z-10 mx-auto overflow-y-auto touch-pan-y custom-scrollbar flex flex-col items-center editor-wrap-${fontPreference}`}
         >
           <div className="w-full max-w-[1600px] px-4 sm:px-12 md:px-20 lg:px-32 xl:px-48 mb-3 sm:mb-4 flex-shrink-0">
             <input
@@ -2238,7 +2296,7 @@ export default function DigitalWindow() {
                   </button>
               </BubbleMenu>
 
-              {/* Bubble Menu for Text Formatting */}
+              {/* Bubble Menu for Text Formatting (appears on hold / text selection) */}
               <BubbleMenu 
                 editor={editor} 
                 shouldShow={({ state }) => {
@@ -2255,103 +2313,127 @@ export default function DigitalWindow() {
                   backgroundColor: themeModeSettings.cardBg,
                   color: themeModeSettings.cardText
                 }}
-                className={`flex gap-1 p-1.5 sm:p-2 rounded-lg z-50 border-[3px] border-black shadow-[4px_4px_0px_#000] max-w-[calc(100vw-24px)] overflow-x-auto`}
+                className={`flex gap-1 p-1.5 sm:p-2 rounded-lg z-50 border-[3px] border-black shadow-[4px_4px_0px_#000] max-w-[calc(100vw-24px)] overflow-x-auto touch-pan-x no-scrollbar`}
               >
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleBold().run()}
                   style={editor.isActive('bold') ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Bold"
                 >
                   <Bold size={16} />
                 </button>
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleItalic().run()}
                   style={editor.isActive('italic') ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Italic"
                 >
                   <Italic size={16} />
                 </button>
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleUnderline().run()}
                   style={editor.isActive('underline') ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Underline"
                 >
                   <UnderlineIcon size={16} />
                 </button>
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleStrike().run()}
                   style={editor.isActive('strike') ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Strikethrough"
                 >
                   <Strikethrough size={16} />
                 </button>
-                <div style={{ backgroundColor: themeModeSettings.cardText + '25' }} className="w-px h-6 my-auto mx-1" />
+                <div style={{ backgroundColor: themeModeSettings.cardText + '25' }} className="w-px h-6 my-auto mx-1 flex-shrink-0" />
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().setParagraph().run()}
                   style={editor.isActive('paragraph') ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Body text (Paragraph)"
                 >
                   <Type size={16} />
                 </button>
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
                   style={editor.isActive('heading', { level: 1 }) ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Heading 1"
                 >
                   <Heading1 size={16} />
                 </button>
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
                   style={editor.isActive('heading', { level: 2 }) ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Heading 2"
                 >
                   <Heading2 size={16} />
                 </button>
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
                   style={editor.isActive('heading', { level: 3 }) ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Heading 3"
                 >
                   <Heading3 size={16} />
                 </button>
-                <div style={{ backgroundColor: themeModeSettings.cardText + '25' }} className="w-px h-6 my-auto mx-1" />
+                <div style={{ backgroundColor: themeModeSettings.cardText + '25' }} className="w-px h-6 my-auto mx-1 flex-shrink-0" />
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleBulletList().run()}
                   style={editor.isActive('bulletList') ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Bullet List"
                 >
                   <List size={16} />
                 </button>
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleOrderedList().run()}
                   style={editor.isActive('orderedList') ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Ordered List"
                 >
                   <ListOrdered size={16} />
                 </button>
-                <div style={{ backgroundColor: themeModeSettings.cardText + '25' }} className="w-px h-6 my-auto mx-1" />
+                <div style={{ backgroundColor: themeModeSettings.cardText + '25' }} className="w-px h-6 my-auto mx-1 flex-shrink-0" />
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().toggleBlockquote().run()}
                   style={editor.isActive('blockquote') ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText } : { color: themeModeSettings.cardText }}
-                  className={`p-2 rounded hover:bg-black/10 dark:hover:bg-white/10`}
+                  className={`p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10`}
                   title="Blockquote"
                 >
                   <Quote size={16} />
                 </button>
-                <div style={{ backgroundColor: themeModeSettings.cardText + '25' }} className="w-px h-6 my-auto mx-1" />
+                <div style={{ backgroundColor: themeModeSettings.cardText + '25' }} className="w-px h-6 my-auto mx-1 flex-shrink-0" />
                 <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => editor.chain().focus().deleteSelection().run()}
-                  className="p-2 rounded hover:bg-red-500/20 text-red-500 dark:text-red-400"
+                  className="p-2 rounded flex-shrink-0 active:scale-95 transition-transform [@media(hover:hover)]:hover:bg-red-500/20 text-red-500 dark:text-red-400"
                   title="Delete Selection"
                 >
                   <Trash2 size={16} />
@@ -2362,219 +2444,15 @@ export default function DigitalWindow() {
             {editor && !editor.isDestroyed && <EditorContent editor={editor} />}
           </div>
         </main>
-
-        {/* Mobile Keyboard Formatting & Insert Accessory Bar */}
-        <AnimatePresence>
-          {isMobile && !isSidebarOpen && (isKeyboardOpen || isEditorFocused) && (
-            <motion.div
-              key="mobile-keyboard-bar"
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 16 }}
-              transition={{ duration: 0.15, ease: 'easeOut' }}
-              data-no-swipe="true"
-              style={{
-                backgroundColor: themeModeSettings.sidebarBg,
-                color: themeModeSettings.text,
-                paddingBottom: isKeyboardOpen ? '4px' : 'max(env(safe-area-inset-bottom, 0px), 6px)',
-              }}
-              className="w-full border-t-[3px] border-black z-30 flex items-center gap-1.5 px-2 pt-1.5 flex-shrink-0 select-none sm:hidden"
-            >
-              {isEditorFocused && editor && !editor.isDestroyed ? (
-                <div className="flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().undo().run()}
-                    disabled={!editor.can().undo()}
-                    style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                    className="p-2 border-[2px] border-black flex-shrink-0 disabled:opacity-30 active:translate-y-[1px]"
-                    aria-label="Undo"
-                    title="Undo"
-                  >
-                    <Undo size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().redo().run()}
-                    disabled={!editor.can().redo()}
-                    style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                    className="p-2 border-[2px] border-black flex-shrink-0 disabled:opacity-30 active:translate-y-[1px]"
-                    aria-label="Redo"
-                    title="Redo"
-                  >
-                    <Redo size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().toggleBold().run()}
-                    style={editor.isActive('bold')
-                      ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                      : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                    }
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Bold"
-                    title="Bold"
-                  >
-                    <Bold size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().toggleItalic().run()}
-                    style={editor.isActive('italic')
-                      ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                      : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                    }
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Italic"
-                    title="Italic"
-                  >
-                    <Italic size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().toggleUnderline().run()}
-                    style={editor.isActive('underline')
-                      ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                      : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                    }
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Underline"
-                    title="Underline"
-                  >
-                    <UnderlineIcon size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
-                    style={editor.isActive('heading', { level: 1 })
-                      ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                      : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                    }
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Heading 1"
-                    title="Heading 1"
-                  >
-                    <Heading1 size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-                    style={editor.isActive('heading', { level: 2 })
-                      ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                      : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                    }
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Heading 2"
-                    title="Heading 2"
-                  >
-                    <Heading2 size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().toggleBulletList().run()}
-                    style={editor.isActive('bulletList')
-                      ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                      : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                    }
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Bullet list"
-                    title="Bullet list"
-                  >
-                    <List size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().toggleOrderedList().run()}
-                    style={editor.isActive('orderedList')
-                      ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                      : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                    }
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Numbered list"
-                    title="Numbered list"
-                  >
-                    <ListOrdered size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => editor.chain().focus().toggleBlockquote().run()}
-                    style={editor.isActive('blockquote')
-                      ? { backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }
-                      : { backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }
-                    }
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Quote"
-                    title="Quote"
-                  >
-                    <Quote size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => insertHorizontalLine()}
-                    style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Insert line rule"
-                    title="Insert line rule"
-                  >
-                    <Minus size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => insertTimestamp()}
-                    style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
-                    className="p-2 border-[2px] border-black flex-shrink-0 active:translate-y-[1px]"
-                    aria-label="Insert timestamp"
-                    title="Insert timestamp"
-                  >
-                    <Clock size={15} />
-                  </button>
-                </div>
-              ) : (
-                <div className="flex-1 text-[10px] font-mono font-black uppercase tracking-wider opacity-60 px-2 truncate">
-                  Editing Title
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  editor?.commands.blur();
-                  if (document.activeElement instanceof HTMLElement) {
-                    document.activeElement.blur();
-                  }
-                  setIsEditorFocused(false);
-                }}
-                style={{ backgroundColor: themeModeSettings.activeNoteBg, color: themeModeSettings.activeNoteText }}
-                className="p-2 border-[2px] border-black flex-shrink-0 flex items-center gap-1 font-mono text-[10px] font-black uppercase active:translate-y-[1px]"
-                aria-label="Dismiss keyboard"
-                title="Hide keyboard"
-              >
-                <ChevronDown size={15} />
-                <span>Done</span>
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
         
         <AnimatePresence>
-          {showStatusBar && !focusMode && !isKeyboardOpen && !isEditorFocused && (
+          {showStatusBar && !focusMode && !isKeyboardOpen && (
             <motion.div
               key="status-bar"
-              initial={{ opacity: 0, y: 20 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 20 }}
+              exit={{ opacity: 0, y: 12 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               style={{
                 bottom: isMobile 
                   ? 'calc(env(safe-area-inset-bottom, 0px) + 12px)' 
@@ -2596,13 +2474,13 @@ export default function DigitalWindow() {
 
         {/* Real-time Browser Autosave Status Indicator */}
         <AnimatePresence>
-          {saveStatus !== 'idle' && !isKeyboardOpen && !(isMobile && isEditorFocused) && (
+          {saveStatus !== 'idle' && !isKeyboardOpen && (
             <motion.div
               key="saving-indicator"
-              initial={{ opacity: 0, y: 15, scale: 0.95 }}
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 15, scale: 0.95 }}
-              transition={{ type: "spring", stiffness: 350, damping: 28 }}
+              exit={{ opacity: 0, y: 12, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               style={{
                 bottom: isMobile 
                   ? 'calc(env(safe-area-inset-bottom, 0px) + 12px)' 
@@ -2856,15 +2734,15 @@ export default function DigitalWindow() {
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.18, ease: "easeOut" }}
-                className="fixed inset-0 bg-black/55 backdrop-blur-xs flex items-center justify-center z-[99999] p-4 font-sans select-none"
+                transition={{ duration: 0.16, ease: "easeOut" }}
+                className="fixed inset-0 bg-black/60 sm:backdrop-blur-xs flex items-center justify-center z-[99999] p-4 font-sans select-none"
                 onClick={() => setNoteToDelete(null)}
               >
                 <motion.div
-                  initial={{ scale: 0.95, y: 12 }}
+                  initial={{ scale: 0.96, y: 10 }}
                   animate={{ scale: 1, y: 0 }}
-                  exit={{ scale: 0.95, y: 12 }}
-                  transition={{ type: "spring", stiffness: 360, damping: 28, mass: 0.8 }}
+                  exit={{ scale: 0.96, y: 10 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                   style={{ backgroundColor: themeModeSettings.cardBg, color: themeModeSettings.cardText }}
                   className="w-full max-w-sm border-[3px] border-black p-5 sm:p-6 flex flex-col gap-4 cursor-default shadow-[6px_6px_0px_#000]"
                   onClick={(e) => e.stopPropagation()}
